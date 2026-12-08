@@ -15,6 +15,9 @@ import modules.overtime.models
 import modules.approvals.models
 import modules.certificates.models
 import modules.performance.models
+import modules.discipline.models
+import modules.event_logs.models
+import modules.payroll.models
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

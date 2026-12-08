@@ -13,6 +13,9 @@ from modules.overtime.router import router as overtime_router
 from modules.approvals.router import router as approvals_router
 from modules.certificates.router import router as certificates_router
 from modules.performance.router import router as performance_router
+from modules.discipline.router import router as discipline_router
+from modules.event_logs.router import router as event_logs_router
+from modules.payroll.router import router as payroll_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(departments_router)
@@ -29,3 +32,6 @@ router.include_router(overtime_router)
 router.include_router(approvals_router)
 router.include_router(certificates_router)
 router.include_router(performance_router)
+router.include_router(discipline_router)
+router.include_router(event_logs_router)
+router.include_router(payroll_router)
