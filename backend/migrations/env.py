@@ -9,6 +9,12 @@ import modules.employees.models
 import modules.recruitment.models
 import modules.employment.models
 import modules.access.models
+import modules.attendance.models
+import modules.leave.models
+import modules.overtime.models
+import modules.approvals.models
+import modules.certificates.models
+import modules.performance.models
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
