@@ -1,10 +1,24 @@
+from datetime import datetime, UTC
+from decimal import Decimal
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from modules.payroll.models import PayrollPeriod, EmployeePayroll
-from modules.payroll.schemas import PayrollPeriodCreate, EmployeePayrollCreate
+from modules.payroll.models import (
+    PayrollPeriod, 
+    EmployeePayroll, 
+    SalaryComponent, 
+    PayrollDetail,
+    PayrollApproval
+)
+from modules.payroll.schemas import (
+    PayrollPeriodCreate, 
+    EmployeePayrollCreate, 
+    SalaryComponentCreate,
+    PayrollDetailCreate,
+    PayrollApprovalCreate
+)
 from modules.departments.models import Job
 from modules.employees.models import Employee
 
@@ -86,3 +100,176 @@ def create_employee_payroll(
 
     db.refresh(employee_payroll)
     return employee_payroll
+
+def list_salary_components(db: Session) -> list[SalaryComponent]:
+    query = select(SalaryComponent).order_by(SalaryComponent.code)
+    salary_components = db.scalars(query)
+    return list(salary_components)
+
+def create_salary_component(db: Session, data: SalaryComponentCreate) -> SalaryComponent:
+    code = data.code.upper()
+    salary_component = SalaryComponent(
+        code=code,
+        name=data.name,
+        component_type=data.component_type,
+        source=data.source
+    )
+    db.add(salary_component)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+
+        query = select(SalaryComponent.id).where(
+            SalaryComponent.code == code
+        )
+        if db.scalar(query) is not None:
+            raise HTTPException(
+                status_code=409, detail="Salary component code already exists"
+            ) from None
+        raise
+
+    db.refresh(salary_component)
+    return salary_component
+
+def list_payroll_details(db: Session, payroll_period_id: int, employee_payroll_id: int) -> list[PayrollDetail]:
+    employee_payroll = db.get(EmployeePayroll, employee_payroll_id)
+    if employee_payroll is None or employee_payroll.payroll_period_id != payroll_period_id:
+        raise HTTPException(status_code=404, detail="Employee payroll not found")
+
+    query = select(PayrollDetail).where(
+        PayrollDetail.employee_payroll_id == employee_payroll_id
+    ).order_by(PayrollDetail.id)
+    payroll_details = db.scalars(query)
+    return list(payroll_details)
+
+def create_payroll_detail(
+    db: Session,
+    payroll_period_id: int,
+    employee_payroll_id: int,
+    data: PayrollDetailCreate
+) -> PayrollDetail:
+    payroll_period = db.get(PayrollPeriod, payroll_period_id, with_for_update=True)
+    if payroll_period is None:
+        raise HTTPException(status_code=404, detail="Payroll period not found")
+
+    employee_payroll = db.get(EmployeePayroll, employee_payroll_id)
+    if employee_payroll is None or employee_payroll.payroll_period_id != payroll_period_id:
+        raise HTTPException(status_code=404, detail="Employee payroll not found")
+    if payroll_period.status != "draft" or payroll_period.locked_at is not None:
+        raise HTTPException(status_code=409, detail="Payroll period is not editable")
+    if employee_payroll.calculation_status != "draft":
+        raise HTTPException(status_code=409, detail="Employee payroll is not editable")
+
+    salary_component = db.get(SalaryComponent, data.salary_component_id)
+    if salary_component is None:
+        raise HTTPException(status_code=404, detail="Salary component not found")
+
+    payroll_detail = PayrollDetail(
+        employee_payroll_id=employee_payroll_id,
+        salary_component_id=salary_component.id,
+        amount=data.amount,
+        calculation_base=data.calculation_base,
+        rate=data.rate,
+        external_source_reference=data.external_source_reference
+    )
+    db.add(payroll_detail)
+    db.commit()
+    db.refresh(payroll_detail)
+    return payroll_detail
+
+def calculate_payroll_period(db: Session, payroll_period_id: int, employee_id: str) -> PayrollPeriod:
+    period = db.get(PayrollPeriod, payroll_period_id, with_for_update=True)
+    if period is None:
+        raise HTTPException(status_code=404, detail="Payroll period not found")
+    if period.created_by_id != employee_id:
+        raise HTTPException(
+            status_code=403, detail="Onlt the period creator can calculate payroll"
+        )
+    if period.status != "draft" or period.locked_at is not None:
+        raise HTTPException(status_code=409, detail="Payroll period is not editable")
+
+    employee_payrolls = list_employee_payrolls(db, payroll_period_id)
+    if not employee_payrolls:
+        raise HTTPException(status_code=409, detail="Payroll period has no employees")
+
+    query = (
+        select(
+            PayrollDetail.employee_payroll_id,
+            SalaryComponent.component_type,
+            func.sum(PayrollDetail.amount)
+        )
+        .join(SalaryComponent, SalaryComponent.id == PayrollDetail.salary_component_id)
+        .join(EmployeePayroll, EmployeePayroll.id == PayrollDetail.employee_payroll_id)
+        .where(EmployeePayroll.payroll_period_id == payroll_period_id)
+        .group_by(PayrollDetail.employee_payroll_id, SalaryComponent.component_type)
+    )
+
+    totals = {payroll.id: {} for payroll in employee_payrolls}
+    for payroll_id, component_type, amount in db.execute(query):
+        totals[payroll_id][component_type] = amount
+
+    if any(not amounts for amounts in totals.values()):
+        raise HTTPException(
+            status_code=409, detail="Every employee payroll must have details"
+        )
+
+    zero = Decimal("0")
+    for payroll in employee_payrolls:
+        amounts = totals[payroll.id]
+        payroll.total_earnings = amounts.get("earning", zero)
+        payroll.total_deductions = amounts.get("deduction", zero)
+        payroll.total_employer_cost = amounts.get("employer_cost", zero)
+        payroll.net_salary = payroll.total_earnings - payroll.total_deductions
+        payroll.calculation_status = "calculated"
+
+    period.status = "calculated"
+    period.locked_at = datetime.now(UTC)
+
+    db.commit()
+    db.refresh(period)
+    return period
+
+def list_payroll_approvals(db: Session, payroll_period_id: int) -> list[PayrollApproval]:
+    if db.get(PayrollPeriod, payroll_period_id) is None:
+        raise HTTPException(status_code=404, detail="Payroll period not found")
+
+    query = select(PayrollApproval).where(
+        PayrollApproval.payroll_period_id == payroll_period_id
+    ).order_by(PayrollApproval.id)
+
+    approvals = db.scalars(query)
+    return list(approvals)
+
+def decide_payroll_period(
+    db: Session,
+    payroll_period_id: int,
+    approver_id: str,
+    data: PayrollApprovalCreate
+) -> PayrollApproval:
+    period = db.get(PayrollPeriod, payroll_period_id, with_for_update=True)
+    if period is None:
+        raise HTTPException(status_code=404, detail="Payroll period not found")
+
+    if period.created_by_id == approver_id:
+        raise HTTPException(
+            status_code=403, detail="The payroll calculator cannot review this period"
+        )
+
+    if period.status != "calculated":
+        raise HTTPException(status_code=409, detail="Payroll period is not ready for review")
+
+    approval = PayrollApproval(
+        payroll_period_id=period.id,
+        approver_id=approver_id,
+        decision=data.decision,
+        decided_at=datetime.now(UTC),
+        notes=data.notes
+    )
+    period.status = data.decision
+
+    db.add(approval)
+    db.commit()
+    db.refresh(approval)
+    return approval
