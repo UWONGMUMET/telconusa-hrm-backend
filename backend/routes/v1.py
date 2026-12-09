@@ -16,6 +16,7 @@ from modules.performance.router import router as performance_router
 from modules.discipline.router import router as discipline_router
 from modules.event_logs.router import router as event_logs_router
 from modules.payroll.router import router as payroll_router
+from modules.payroll.router import salary_components_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(departments_router)
@@ -35,3 +36,4 @@ router.include_router(performance_router)
 router.include_router(discipline_router)
 router.include_router(event_logs_router)
 router.include_router(payroll_router)
+router.include_router(salary_components_router)
