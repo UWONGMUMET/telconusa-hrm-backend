@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Self
+from typing import Self, Literal
 from decimal import Decimal
 from pydantic import BaseModel, model_validator, ConfigDict, Field
 
@@ -44,3 +44,55 @@ class EmployeePayrollRead(BaseModel):
     total_employer_cost: Decimal
     net_salary: Decimal
     calculation_status: str
+
+class SalaryComponentCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    code: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    component_type: Literal["earning", "deduction", "employer_cost"]
+    source: str = Field(min_length=1)
+
+class SalaryComponentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    code: str
+    name: str
+    component_type: str
+    source: str
+
+class PayrollDetailCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    salary_component_id: int = Field(gt=0)
+    amount: Decimal = Field(ge=0)
+    calculation_base: Decimal | None = Field(default=None, ge=0)
+    rate: Decimal | None = Field(default=None, ge=0)
+    external_source_reference: str | None = None
+
+class PayrollDetailRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    employee_payroll_id: int
+    salary_component_id: int
+    amount: Decimal
+    calculation_base: Decimal | None
+    rate: Decimal | None
+    external_source_reference: str | None
+
+class PayrollApprovalCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    decision: Literal["approved", "rejected"]
+    notes: str | None = None
+
+class PayrollApprovalRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    
+    id: int
+    payroll_period_id: int
+    approver_id: str
+    decision: str
+    decided_at: datetime | None
+    notes: str | None

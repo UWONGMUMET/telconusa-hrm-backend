@@ -35,3 +35,33 @@ class EmployeePayroll(Base):
     total_employer_cost: Mapped[Decimal] = mapped_column(Numeric, default=Decimal("0"))
     net_salary: Mapped[Decimal] = mapped_column(Numeric, default=Decimal("0"))
     calculation_status: Mapped[str] = mapped_column(Text, default="draft")
+
+class SalaryComponent(Base):
+    __tablename__ = "salary_components"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(Text, unique=True)
+    name: Mapped[str] = mapped_column(Text)
+    component_type: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(Text)
+
+class PayrollDetail(Base):
+    __tablename__ = "payroll_details"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_payroll_id: Mapped[int] = mapped_column(ForeignKey("employee_payrolls.id"))
+    salary_component_id: Mapped[int] = mapped_column(ForeignKey("salary_components.id"))
+    amount: Mapped[Decimal] = mapped_column(Numeric)
+    calculation_base: Mapped[Decimal | None] = mapped_column(Numeric)
+    rate: Mapped[Decimal | None] = mapped_column(Numeric)
+    external_source_reference: Mapped[str | None] = mapped_column(Text)
+
+class PayrollApproval(Base):
+    __tablename__ = "payroll_approvals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    payroll_period_id: Mapped[int] = mapped_column(ForeignKey("payroll_periods.id"))
+    approver_id: Mapped[str] = mapped_column(ForeignKey("employees.id"))
+    decision: Mapped[str] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notes: Mapped[str | None] = mapped_column(Text)
