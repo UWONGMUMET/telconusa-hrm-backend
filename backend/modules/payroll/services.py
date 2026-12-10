@@ -10,14 +10,19 @@ from modules.payroll.models import (
     EmployeePayroll, 
     SalaryComponent, 
     PayrollDetail,
-    PayrollApproval
+    PayrollApproval,
+    SalaryDisbursement,
+    Payslip,
+    PayrollCostSummary
 )
 from modules.payroll.schemas import (
     PayrollPeriodCreate, 
     EmployeePayrollCreate, 
     SalaryComponentCreate,
     PayrollDetailCreate,
-    PayrollApprovalCreate
+    PayrollApprovalCreate,
+    SalaryDisbursementCreate,
+    PayslipCreate
 )
 from modules.departments.models import Job
 from modules.employees.models import Employee
@@ -273,3 +278,176 @@ def decide_payroll_period(
     db.commit()
     db.refresh(approval)
     return approval
+
+def list_salary_disbursements(db: Session, payroll_period_id: int) -> list[SalaryDisbursement]:
+    period = db.get(PayrollPeriod, payroll_period_id)
+    if period is None:
+        raise HTTPException(status_code=404, detail="Payroll period not found")
+
+    query = select(SalaryDisbursement).join(
+        EmployeePayroll, EmployeePayroll.id == SalaryDisbursement.employee_payroll_id
+    ).where(
+        EmployeePayroll.payroll_period_id == payroll_period_id
+    ).order_by(SalaryDisbursement.id)
+    disbursement = db.scalars(query)
+    return list(disbursement)
+
+def create_salary_disbursement(db: Session, payroll_period_id: int, data: SalaryDisbursementCreate) -> SalaryDisbursement:
+    period = db.get(PayrollPeriod, payroll_period_id, with_for_update=True)
+    if period is None:
+        raise HTTPException(status_code=404, detail="Payroll period not found")
+    if period.status != "approved":
+        raise HTTPException(status_code=409, detail="Payroll period must be approved")
+    
+    employee_payroll = db.get(EmployeePayroll, data.employee_payroll_id)
+    if employee_payroll is None or employee_payroll.payroll_period_id != payroll_period_id:
+        raise HTTPException(status_code=404, detail="Employee payroll not found")
+
+    disbursement = SalaryDisbursement(
+        employee_payroll_id=employee_payroll.id,
+        notes=data.notes
+    )
+    db.add(disbursement)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+
+        query = select(SalaryDisbursement.id).where(
+            SalaryDisbursement.employee_payroll_id == data.employee_payroll_id
+        )
+        if db.scalar(query) is not None:
+            raise HTTPException(
+                status_code=409, detail="Salary disbursement already exists"
+            ) from None
+        raise
+
+    db.refresh(disbursement)
+    return disbursement
+
+def list_payslips(db: Session, payroll_period_id: int) -> list[Payslip]:
+    if db.get(PayrollPeriod, payroll_period_id) is None:
+        raise HTTPException(status_code=404, detail="Payroll period not found")
+
+    query = (
+        select(Payslip)
+        .join(EmployeePayroll, EmployeePayroll.id == Payslip.employee_payroll_id)
+        .where(EmployeePayroll.payroll_period_id == payroll_period_id)
+        .order_by(Payslip.id)
+    )
+    payslips = db.scalars(query)
+    return list(payslips)
+
+def create_payslip(db: Session, payroll_period_id: int, data: PayslipCreate) -> Payslip:
+    period = db.get(PayrollPeriod, payroll_period_id, with_for_update=True)
+    if period is None:
+        raise HTTPException(status_code=404, detail="Payroll period not found")
+    if period.status != "approved":
+        raise HTTPException(status_code=409, detail="Payroll period must be approved")
+
+    employee_payroll = db.get(EmployeePayroll, data.employee_payroll_id)
+    if employee_payroll is None or employee_payroll.payroll_period_id != payroll_period_id:
+        raise HTTPException(status_code=404, detail="Employee payroll not found")
+
+    query = select(Payslip.id).where(
+        Payslip.employee_payroll_id == employee_payroll.id
+    )
+    if db.scalar(query) is not None:
+        raise HTTPException(status_code=409, detail="Payslip already exists")
+
+    payslip = Payslip(
+        employee_payroll_id=employee_payroll.id,
+        slip_number=f"PAYSLIP-{employee_payroll.id:06d}",
+        document_url=data.document_url
+    )
+    db.add(payslip)
+    db.commit()
+    db.refresh(payslip)
+    return payslip
+
+def publish_payslip(db: Session, payroll_period_id: int, payslip_id: int) -> Payslip:
+    query = select(Payslip).join(
+        EmployeePayroll, EmployeePayroll.id == Payslip.employee_payroll_id
+        ).where(
+            Payslip.id == payslip_id,
+            EmployeePayroll.payroll_period_id == payroll_period_id
+        ).with_for_update(of=Payslip)
+    
+    payslip = db.scalar(query)
+    if payslip is None:
+        raise HTTPException(status_code=404, detail="Payslip not found")
+    if payslip.status != "draft":
+        raise HTTPException(status_code=409, detail="Payslip is not a draft")
+
+    query = select(SalaryDisbursement).where(
+        SalaryDisbursement.employee_payroll_id == payslip.employee_payroll_id
+    )
+    disbursement = db.scalar(query)
+    if disbursement is None or disbursement.status != "paid":
+        raise HTTPException(
+            status_code=409, detail="Salary disbursement must be paid"
+        )
+
+    payslip.status = "published"
+    payslip.issued_at = datetime.now(UTC)
+
+    db.commit()
+    db.refresh(payslip)
+    return payslip
+
+def list_payroll_cost_summaries(db: Session, payroll_period_id: int) -> list[PayrollCostSummary]:
+    if db.get(PayrollPeriod, payroll_period_id) is None:
+        raise HTTPException(status_code=404, detail="Payroll period not found")
+
+    query = select(PayrollCostSummary).where(
+        PayrollCostSummary.payroll_period_id == payroll_period_id
+    ).order_by(PayrollCostSummary.department_id)
+
+    summaries = db.scalars(query)
+    return list(summaries)
+
+def generate_payroll_cost_summaries(db: Session, payroll_period_id: int) -> list[PayrollCostSummary]:
+    period = db.get(PayrollPeriod, payroll_period_id, with_for_update=True)
+    if period is None:
+        raise HTTPException(status_code=404, detail="Payroll period not found")
+    if period.status != "approved":
+        raise HTTPException(status_code=409, detail="Payroll period must be approved")
+
+    payrolls = list_employee_payrolls(db, payroll_period_id)
+    if not payrolls or any(payroll.calculation_status != "calculated" for payroll in payrolls):
+        raise HTTPException(
+            status_code=409, detail="Employee payrolls must be calculated"
+        )
+
+    query = (
+        select(
+            EmployeePayroll.department_id,
+            func.sum(EmployeePayroll.total_earnings),
+            func.sum(EmployeePayroll.total_employer_cost)
+        ).where(
+            EmployeePayroll.payroll_period_id == payroll_period_id
+        ).group_by(EmployeePayroll.department_id)
+    )
+    department_totals = db.execute(query).all()
+
+    existing_departments = {
+        summary.department_id
+        for summary in list_payroll_cost_summaries(db, payroll_period_id)
+    }
+
+    for department_id, gross_salary, employer_cost in department_totals:
+        if department_id in existing_departments:
+            continue
+
+        summary = PayrollCostSummary(
+            payroll_period_id=payroll_period_id,
+            department_id=department_id,
+            total_gross_salary=gross_salary,
+            total_employer_cost=employer_cost,
+            total_payroll_cost=gross_salary + employer_cost
+        )
+        db.add(summary)
+
+    db.commit()
+    return list_payroll_cost_summaries(db, payroll_period_id)
