@@ -16,7 +16,12 @@ from modules.payroll.schemas import (
     PayrollDetailRead,
     PayrollDetailCreate,
     PayrollApprovalRead,
-    PayrollApprovalCreate
+    PayrollApprovalCreate,
+    SalaryDisbursementRead,
+    SalaryDisbursementCreate,
+    PayslipRead,
+    PayslipCreate,
+    PayrollCostSummaryRead
 )
 
 router = APIRouter(prefix="/payroll-periods", tags=["payroll"])
@@ -129,3 +134,63 @@ def decide_payroll_period(
     return services.decide_payroll_period(
         db, payroll_period_id, current_user.employee_id, data
     )
+
+@router.get(
+    "/{payroll_period_id}/disbursements",
+    response_model=list[SalaryDisbursementRead],
+    dependencies=[Depends(require_hr_manager)]
+)
+def list_salary_disbursements(payroll_period_id: int, db: Database):
+    return services.list_salary_disbursements(db, payroll_period_id)
+
+@router.post(
+    "/{payroll_period_id}/disbursements",
+    response_model=SalaryDisbursementRead,
+    status_code=201,
+    dependencies=[Depends(require_hr_manager)]
+)
+def create_salary_disbursement(
+    payroll_period_id: int, data: SalaryDisbursementCreate, db: Database
+):
+    return services.create_salary_disbursement(db, payroll_period_id, data)
+
+@router.get(
+    "/{payroll_period_id}/payslips",
+    response_model=list[PayslipRead],
+    dependencies=[Depends(require_hr_manager)]
+)
+def list_payslips(payroll_period_id: int, db: Database):
+    return services.list_payslips(db, payroll_period_id)
+
+@router.post(
+    "/{payroll_period_id}/payslips",
+    response_model=PayslipRead,
+    status_code=201,
+    dependencies=[Depends(require_hr_manager)]
+)
+def create_payslip(payroll_period_id: int, data: PayslipCreate, db: Database):
+    return services.create_payslip(db, payroll_period_id, data)
+
+@router.post(
+    "/{payroll_period_id}/payslips/{payslip_id}/publish",
+    response_model=PayslipRead,
+    dependencies=[Depends(require_hr_manager)]
+)
+def publish_payslip(payroll_period_id: int, payslip_id: int, db: Database):
+    return services.publish_payslip(db, payroll_period_id, payslip_id)
+
+@router.post(
+    "/{payroll_period_id}/cost-summaries/generate",
+    response_model=list[PayrollCostSummaryRead],
+    dependencies=[Depends(require_hr_manager)]
+)
+def generate_payroll_cost_summaries(payroll_period_id: int, db: Database):
+    return services.generate_payroll_cost_summaries(db, payroll_period_id)
+
+@router.get(
+    "/{payroll_period_id}/cost-summaries",
+    response_model=list[PayrollCostSummaryRead],
+    dependencies=[Depends(require_hr_manager)]
+)
+def list_payroll_cost_summaries(payroll_period_id: int, db: Database):
+    return services.list_payroll_cost_summaries(db, payroll_period_id)
