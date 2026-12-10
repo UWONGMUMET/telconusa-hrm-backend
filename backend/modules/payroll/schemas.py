@@ -96,3 +96,49 @@ class PayrollApprovalRead(BaseModel):
     decision: str
     decided_at: datetime | None
     notes: str | None
+
+class SalaryDisbursementCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    employee_payroll_id: int = Field(gt=0)
+    notes: str | None = None
+
+class SalaryDisbursementRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    employee_payroll_id: int
+    status: str
+    disbursed_at: datetime | None
+    proof_reference: str | None
+    verified_by_id: str | None
+    notes: str | None
+
+class PayslipCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    employee_payroll_id: int = Field(gt=0)
+    document_url: str | None = None
+
+class PayslipRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    employee_payroll_id: int
+    slip_number: str
+    issued_at: datetime | None
+    document_url: str | None
+    status: str
+
+class PayrollCostSummaryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    payroll_period_id: int
+    department_id: int
+    total_gross_salary: Decimal
+    total_employer_cost: Decimal
+    total_payroll_cost: Decimal
+    send_status: str
+    finance_expense_reference: str | None
+    sent_at: datetime | None
